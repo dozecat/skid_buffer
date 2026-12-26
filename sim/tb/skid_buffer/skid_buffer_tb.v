@@ -31,15 +31,18 @@ module skid_buffer_tb (
     output wire       m_tvalid,
     input  wire       m_tready
 );
-    skid_buffer #(.WIDTH(8)) u_dut (
-        .clk     (axis_clk),
-        .rst     (axis_rst),
-        .i_data  (s_tdata),
-        .i_valid (s_tvalid),
-        .o_ready (s_tready),
-        .o_data  (m_tdata),
-        .o_valid (m_tvalid),
-        .i_ready (m_tready)
+    skid_buffer
+    #(
+        .WIDTH        ( 8 )
+    ) u_dut (
+        .clk          ( axis_clk ),
+        .rst          ( axis_rst ),
+        .i_data       ( s_tdata ),
+        .i_valid      ( s_tvalid ),
+        .o_ready      ( s_tready ),
+        .o_data       ( m_tdata ),
+        .o_valid      ( m_tvalid ),
+        .i_ready      ( m_tready )
     );
 
     assign m_tkeep = 1'b1;
