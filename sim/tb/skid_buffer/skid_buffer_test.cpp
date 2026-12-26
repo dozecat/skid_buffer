@@ -1,13 +1,19 @@
-// Self-checking testbench for rtl/skid_buffer.v
-#include "Vskid_buffer.h"
+// Self-checking AXI4-Stream testbench for rtl/skid_buffer.v.
+// Uses the axis_master / axis_slave BFMs under sim/bfm.
+#include "Vskid_buffer_tb.h"
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
+#include "axis.hpp"
+#include "axis_connect.hpp"
+#include "axis_ptr.hpp"
+
 #include <cstdint>
 #include <cstdio>
-#include <deque>
+#include <memory>
 #include <random>
 #include <string>
+#include <vector>
 
 static int failures = 0;
 
@@ -18,171 +24,168 @@ static void check(bool ok, const std::string &what) {
     }
 }
 
-struct Step {
-    bool in_hs;
-    bool out_hs;
-    unsigned char out_data;
-};
-
-struct Test {
-    Vskid_buffer dut;
+struct Bench {
+    Vskid_buffer_tb top;
     VerilatedVcdC vcd;
-    unsigned long long time = 0;
-    std::deque<unsigned> expected;
-    int sent = 0;
-    int recv = 0;
+    axis_ptr<8, 8, 1, 1> s_ptr, m_ptr;
+    std::unique_ptr<axis_master<8, 8, 1, 1>> src;
+    std::unique_ptr<axis_slave<8, 8, 1, 1>> sink;
 
-    Test() {
-        dut.clk = 0;
-        dut.rst = 0;
-        dut.i_valid = 0;
-        dut.i_data = 0;
-        dut.i_ready = 0;
-        dut.eval();
-        dut.trace(&vcd, 99);
+    unsigned long long tick = 0;
+    int cycles = 0;
+    int in_hs = 0, out_hs = 0;
+    std::vector<uint8_t> rx;
+
+    Bench() {
+        connect_source(top, s_ptr);
+        connect_sink(top, m_ptr);
+        check(s_ptr.check() && m_ptr.check(), "axis_ptr connections");
+        src = std::make_unique<axis_master<8, 8, 1, 1>>(s_ptr);
+        sink = std::make_unique<axis_slave<8, 8, 1, 1>>(m_ptr);
+        src->log.quiet = sink->log.quiet = true;
+        top.axis_clk = 0;
+        top.axis_rst = 1;
+        top.eval();
+        top.trace(&vcd, 99);
         vcd.open("waveform.vcd");
     }
 
-    ~Test() { vcd.close(); }
+    ~Bench() { vcd.close(); }
 
-    void tick() {
-        dut.clk = 1;
-        dut.eval();
-        dut.clk = 0;
-        dut.eval();
-        vcd.dump(++time);
+    void set_ready(bool ready) {
+        sink->set_tready(ready);
+        *m_ptr.tready = ready;
+        top.eval();
     }
 
-    void reset(int cycles = 3) {
-        dut.rst = 1;
-        dut.i_valid = 0;
-        dut.i_data = 0;
-        dut.i_ready = 0;
-        dut.eval();
-        for (int i = 0; i < cycles; ++i) tick();
-        dut.rst = 0;
-        dut.eval();
-        expected.clear();
-        sent = recv = 0;
-        check(dut.o_ready == 1 && dut.o_valid == 0,
+    void cycle() {
+        top.axis_clk = 1;
+        src->update_input();
+        sink->update_input();
+
+        // Sample in the cycle right before the rising edge: these are the
+        // handshakes that the edge will commit.
+        if (top.s_tvalid && top.s_tready) ++in_hs;
+        if (top.m_tvalid && top.m_tready) ++out_hs;
+
+        top.eval();
+        src->update_output();
+        sink->update_output();
+        top.eval();
+        top.axis_clk = 0;
+        top.eval();
+        vcd.dump(++tick);
+        ++cycles;
+
+        while (!sink->empty()) {
+            std::vector<uint8_t> chunk;
+            sink->recv(chunk);
+            rx.insert(rx.end(), chunk.begin(), chunk.end());
+        }
+    }
+
+    void reset() {
+        check(src->tx_queue.empty() && src->tx_buf.empty() && sink->empty(),
+              "reset only when previous test is drained");
+        top.axis_rst = 1;
+        set_ready(true);
+        for (int i = 0; i < 3; ++i) cycle();
+        top.axis_rst = 0;
+        top.eval();
+        rx.clear();
+        in_hs = out_hs = 0;
+        check(top.s_tready == 1 && top.m_tvalid == 0,
               "after reset: o_ready=1 and o_valid=0");
     }
 
-    Step step(bool i_valid, unsigned i_data, bool i_ready) {
-        dut.i_valid = i_valid;
-        dut.i_data = i_data & 0xff;
-        dut.i_ready = i_ready;
-        dut.eval();
-
-        Step st{};
-        st.in_hs = dut.i_valid && dut.o_ready;
-        st.out_hs = dut.o_valid && dut.i_ready;
-        st.out_data = static_cast<unsigned char>(dut.o_data);
-
-        if (st.in_hs) {
-            expected.push_back(i_data & 0xff);
-            ++sent;
+    void drain(size_t want, int limit = 1000) {
+        for (int i = 0; i < limit && rx.size() < want; ++i) {
+            set_ready(true);
+            cycle();
         }
-        if (dut.o_valid && expected.empty())
-            check(false, "o_valid with no outstanding beat (false valid)");
-        if (st.out_hs) {
-            if (expected.empty()) {
-                check(false, "output handshake with empty scoreboard");
-            } else {
-                check(expected.front() == st.out_data,
-                      "output data matches accepted input order");
-                expected.pop_front();
-            }
-            ++recv;
-        }
-        tick();
-        return st;
     }
 };
 
-static void test_passthrough(Test &t) {
+static void test_passthrough(Bench &t) {
     t.reset();
-    for (unsigned i = 0; i < 4; ++i) {
-        Step s = t.step(true, 0x10 + i, true);
-        check(s.in_hs && s.out_hs && s.out_data == 0x10 + i,
-              "pass-through beat transfers in the same cycle");
-    }
-    Step tail = t.step(false, 0, true);
-    check(!tail.in_hs && !tail.out_hs, "idle cycle has no handshake");
-    check(t.sent == 4 && t.recv == 4 && t.expected.empty(),
-          "pass-through: 4 in / 4 out");
+    std::vector<uint8_t> pkt = {0x10, 0x11, 0x12, 0x13};
+    t.src->send(pkt);
+    t.drain(pkt.size());
+    check(t.rx == pkt, "pass-through received sequence matches sent sequence");
+    check(t.in_hs == 4 && t.out_hs == 4, "pass-through: 4 in / 4 out");
+    check(t.top.m_tvalid == 0, "pass-through output is idle after drain");
     if (failures == 0) std::printf("PASS  pass-through: 4 in / 4 out\n");
 }
 
-static void test_backpressure(Test &t) {
+static void test_backpressure(Bench &t) {
     t.reset();
+    t.set_ready(false);
+    t.src->send(std::vector<uint8_t>{0xA5});
 
-    // Downstream stalls: the bypass state still accepts exactly one beat.
-    Step a = t.step(true, 0xA5, false);
-    check(a.in_hs && !a.out_hs, "accept one beat while i_ready is low");
-    check(t.dut.o_ready == 0 && t.dut.o_valid == 1 && t.dut.o_data == 0xA5,
-          "SKID state holds the beat");
+    t.cycle();                      // BFM starts driving tvalid after this edge
+    t.cycle();                      // accepted into skid; ready_reg -> 0
+    check(t.top.s_tready == 0 && t.top.m_tvalid == 1 && t.top.m_tdata == 0xA5,
+          "SKID state holds one beat after downstream backpressure");
+    check(t.in_hs == 1 && t.out_hs == 0, "exactly one input beat is held");
 
-    // Hold for two more cycles: no new input, output stays stable.
     for (int i = 0; i < 2; ++i) {
-        Step s = t.step(false, 0, false);
-        check(!s.in_hs && !s.out_hs, "no transfer while downstream is stalled");
-        check(t.dut.o_valid == 1 && t.dut.o_data == 0xA5,
-              "stored beat remains stable");
+        t.cycle();
+        check(t.top.m_tvalid == 1 && t.top.m_tdata == 0xA5 && t.top.s_tready == 0,
+              "stored beat remains stable while m_ready is low");
     }
 
-    // Release with i_valid=0 (a bubble). This is the CE=o_valid recovery case.
-    Step b = t.step(false, 0, true);
-    check(!b.in_hs && b.out_hs && b.out_data == 0xA5,
-          "stored beat is delivered when i_ready returns");
-    check(t.dut.o_ready == 1 && t.dut.o_valid == 0,
-          "bubble release returns to BYPASS");
+    t.set_ready(true);
+    t.cycle();                      // release with i_valid=0 (bubble)
+    check(t.top.s_tready == 1 && t.top.m_tvalid == 0,
+          "bubble release returns to BYPASS (CE must be o_valid, not i_valid)");
+    check(t.rx == std::vector<uint8_t>{0xA5}, "stored beat is delivered on release");
 
-    Step c = t.step(true, 0x5A, true);
-    check(c.in_hs && c.out_hs && c.out_data == 0x5A,
+    t.src->send(std::vector<uint8_t>{0x5A});
+    t.drain(2);
+    check(t.rx == std::vector<uint8_t>{0xA5, 0x5A},
           "new beat flows after recovery");
-    check(t.sent == 2 && t.recv == 2 && t.expected.empty(),
-          "backpressure: 2 in / 2 out");
+    check(t.in_hs == 2 && t.out_hs == 2, "backpressure: 2 in / 2 out");
     if (failures == 0) std::printf("PASS  backpressure + bubble recovery\n");
 }
 
-static void test_random(Test &t) {
+static void test_random(Bench &t) {
     t.reset();
     std::mt19937 rng(0xC0FFEEu);
-    int pending = -1;
-    unsigned next = 1;
-    int blocked_cycles = 0;
+    std::vector<uint8_t> expected;
 
-    for (int n = 0; n < 500; ++n) {
-        if (pending < 0 && (rng() & 3u) != 0) pending = int(next++ & 0xff);
-        bool i_valid = (pending >= 0);
-        bool i_ready = (rng() % 100u) < 65u;
-        if (!i_ready) ++blocked_cycles;
-
-        Step s = t.step(i_valid, i_valid ? unsigned(pending) : 0u, i_ready);
-        if (s.in_hs) pending = -1;
+    for (int p = 0; p < 60; ++p) {
+        int len = 1 + int(rng() % 6u);
+        std::vector<uint8_t> packet(len);
+        for (int i = 0; i < len; ++i) {
+            packet[i] = uint8_t(rng() & 0xffu);
+            expected.push_back(packet[i]);
+        }
+        t.src->send(packet);
     }
 
-    int guard = 0;
-    while ((pending >= 0 || !t.expected.empty() || t.dut.o_valid) && guard++ < 1000) {
-        bool i_valid = (pending >= 0);
-        Step s = t.step(i_valid, i_valid ? unsigned(pending) : 0u, true);
-        if (s.in_hs) pending = -1;
+    int blocked = 0;
+    for (int i = 0; i < 500; ++i) {
+        bool ready = (rng() % 100u) < 65u;
+        if (!ready) ++blocked;
+        t.set_ready(ready);
+        t.cycle();
     }
+    t.drain(expected.size());
 
-    check(pending < 0 && t.expected.empty() && t.dut.o_valid == 0,
-          "random test drained completely");
-    check(t.sent == t.recv, "random: sent == received");
+    check(t.rx == expected, "random: received sequence matches sent sequence");
+    check(t.in_hs == int(expected.size()) && t.out_hs == int(expected.size()),
+          "random: in_hs == out_hs == expected.size()");
+    check(t.top.m_tvalid == 0, "random: output is idle after drain");
     if (failures == 0)
-        std::printf("PASS  random: 500 cycles, %d in / %d out, %d blocked cycles\n",
-                    t.sent, t.recv, blocked_cycles);
+        std::printf("PASS  random: 500 cycles, %zu in / %zu out, %d blocked cycles\n",
+                    expected.size(), t.rx.size(), blocked);
 }
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     Verilated::traceEverOn(true);
 
-    Test t;
+    Bench t;
     test_passthrough(t);
     test_backpressure(t);
     test_random(t);

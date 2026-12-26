@@ -51,14 +51,27 @@ make
    用 `i_valid` 做条件会让 `ready_reg` 一直卡在 0，无法回到旁路。
    RTL 里的 `if (o_valid) ready_reg <= i_ready;` 就是“把 o_valid 接到 CE 上”。
 
+## AXI4-Stream BFM
+
+`sim/bfm` 是 [vaxivip](https://github.com/dozecat/vaxivip) 的 AXI4-Stream master/slave，
+来源 commit 为 `1fcd2cf`。testbench 用 `axis_master.send()` 发数据、`axis_slave.recv()`
+取数据，用 `axis_slave.set_tready()` 造反压。
+
+`rtl/skid_buffer.v` 的接口仍是前面这些 `i_* / o_*`；`sim/tb/skid_buffer/skid_buffer_tb.v`
+把 DUT 接成 AXI4-Stream 的 `s_* / m_*`。这个演示只处理 `tdata/tvalid/tready`：
+wrapper 的收端 sideband 固定为 `tkeep=1`、`tstrb=1`、`tlast=1`、`tid=tdest=tuser=0`，
+每个握手 beat 当作一个单拍 packet。
+
 ## 文件
 
 ```text
-rtl/skid_buffer.v                         设计本体（约 40 行）
-sim/tb/skid_buffer/
-  skid_buffer_test.cpp                    自检 testbench
-  Makefile
+rtl/skid_buffer.v
+sim/bfm/axis/                         vaxivip AXI4-Stream BFM + axis_connect
+sim/bfm/sig.hpp, log.hpp
+sim/tb/skid_buffer/skid_buffer_tb.v   AXI4-Stream wrapper
+sim/tb/skid_buffer/skid_buffer_test.cpp
+sim/tb/skid_buffer/Makefile
 ```
 
 自检覆盖：复位、4 拍无背压直通、反压存 1 拍、`i_valid=0` 空拍恢复、
-以及 500 拍随机 valid/ready 记分板（接收序列必须和发送序列一致）。
+以及 500 拍随机 valid/ready（接收序列必须和发送序列一致）。
