@@ -10,11 +10,14 @@
 #include <random>
 #include <vector>
 
-using AXIS = axis_ptr<8, 8, 1, 1>;
-using AXIS_MASTER = axis_master<8, 8, 1, 1>;
-using AXIS_SLAVE = axis_slave<8, 8, 1, 1>;
+static bool random_ready() {
+    static std::mt19937 rng(0xC0FFEEu);
+    return (rng() % 100u) < 65u;
+}
 
-static void axis_connect(AXIS &s_axis, AXIS &m_axis, Vskid_buffer_tb *top) {
+static void axis_connect(axis_ptr<8, 8, 1, 1> &s_axis,
+                         axis_ptr<8, 8, 1, 1> &m_axis,
+                         Vskid_buffer_tb *top) {
     s_axis.tdata  = &top->s_tdata;   s_axis.tkeep  = &top->s_tkeep;
     s_axis.tstrb  = &top->s_tstrb;   s_axis.tid    = &top->s_tid;
     s_axis.tdest  = &top->s_tdest;   s_axis.tuser  = &top->s_tuser;
@@ -34,15 +37,15 @@ int main(int argc, char **argv) {
 
     auto *top = new Vskid_buffer_tb;
     auto *tfp = new VerilatedVcdC;
-    AXIS s_axis_ptr, m_axis_ptr;
+    axis_ptr<8, 8, 1, 1> s_axis_ptr, m_axis_ptr;
     axis_connect(s_axis_ptr, m_axis_ptr, top);
     if (!s_axis_ptr.check() || !m_axis_ptr.check()) {
         std::printf("axis_ptr connection failed\n");
         return -1;
     }
 
-    AXIS_MASTER axis_mst(s_axis_ptr);
-    AXIS_SLAVE axis_slv(m_axis_ptr);
+    axis_master<8, 8, 1, 1> axis_mst(s_axis_ptr);
+    axis_slave<8, 8, 1, 1> axis_slv(m_axis_ptr);
     axis_mst.log.quiet = true;
     axis_slv.log.quiet = true;
 
@@ -56,7 +59,6 @@ int main(int argc, char **argv) {
     // 8 包 × 8 字节；包之间会出现 i_valid=0 的空拍。
     std::vector<uint8_t> expected(64), received;
     for (int i = 0; i < 64; ++i) expected[i] = uint8_t(i);
-    std::mt19937 rng(0xC0FFEEu);
 
     int tick = 0;
     bool reset_ok = false;
@@ -78,7 +80,7 @@ int main(int argc, char **argv) {
                     axis_mst.send(std::vector<uint8_t>(expected.begin() + p * 8,
                                                        expected.begin() + p * 8 + 8));
             }
-            axis_slv.set_tready((rng() % 100u) < 65u);
+            axis_slv.set_tready(random_ready());
             axis_mst.update_output();
             axis_slv.update_output();
             while (!axis_slv.empty()) {
