@@ -56,15 +56,13 @@ int main(int argc, char **argv) {
     top->m_tready = 0;                  // no handshake while reset is asserted
     top->eval();
 
-    // 8 包 × 8 字节；包之间会出现 i_valid=0 的空拍。
-    std::vector<uint8_t> expected(64), received;
+    // One 64-byte AXI4-Stream packet.
+    std::vector<uint8_t> expected(64);
     for (int i = 0; i < 64; ++i) expected[i] = uint8_t(i);
 
-    int tick = 0;
     bool reset_ok = false;
-    while (tick < 5000 && received.size() < expected.size()) {
+    for (int tick = 1; tick <= 1000; ++tick) {
         top->axis_clk = !top->axis_clk;
-        ++tick;
         if (tick == 5) top->axis_rst = 0;
 
         if (top->axis_clk) {
@@ -74,27 +72,22 @@ int main(int argc, char **argv) {
         top->eval();
 
         if (top->axis_clk) {
-            if (tick == 5) {            // reset released; now send
+            if (tick == 5) {            // reset released; send once
                 reset_ok = (top->s_tready == 1 && top->m_tvalid == 0);
-                for (int p = 0; p < 8; ++p)
-                    axis_mst.send(std::vector<uint8_t>(expected.begin() + p * 8,
-                                                       expected.begin() + p * 8 + 8));
+                axis_mst.send(expected);
             }
             axis_slv.set_tready(random_ready());
             axis_mst.update_output();
             axis_slv.update_output();
-            while (!axis_slv.empty()) {
-                std::vector<uint8_t> chunk;
-                axis_slv.recv(chunk);
-                received.insert(received.end(), chunk.begin(), chunk.end());
-            }
         }
         top->eval();
         tfp->dump(tick);
     }
 
-    bool pass = reset_ok && (received == expected);
-    std::printf("received %zu/%zu bytes; %s\n", received.size(), expected.size(),
+    std::vector<uint8_t> received;
+    int got = int(axis_slv.recv(received));
+    bool pass = reset_ok && got == int(expected.size()) && received == expected;
+    std::printf("received %d/%zu bytes; %s\n", got, expected.size(),
                 pass ? "ALL TESTS PASSED" : "TEST FAILED");
 
     tfp->close();

@@ -33,8 +33,9 @@ make -C sim/tb/skid_buffer
 
 需要 Verilator 5.x 和 g++。testbench 用 vaxivip 的 AXI4-Stream BFM：
 `axis_master.send()` 发数据，`axis_slave.recv()` 收数据，`set_tready()` 造反压。
-`skid_buffer_tb.v` 把 DUT 包成 AXI4-Stream 的 `s_* / m_*`；只演示
-`tdata/tvalid/tready`，sideband 固定为常量。
+`skid_buffer_tb.v` 把 DUT 包成 AXI4-Stream 的 `s_* / m_*`。DUT 只处理
+`tdata/tvalid/tready`；wrapper 用一个 1-bit 寄存器让 `tlast` 跟着 data 走，
+使反压后 packet 结尾仍然正确（其余 sideband 固定为常量）。
 
-测试内容：复位状态、64 字节数据（8 个 8 字节 packet）在随机反压下的顺序比对。
+测试内容：复位状态、一个 64 字节 packet 在随机反压下的顺序比对。
 `make clean` 清理，输出带有 `ALL TESTS PASSED`。
