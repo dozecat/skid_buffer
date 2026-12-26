@@ -4,7 +4,7 @@
 
 视频：[流水线优化之：一步步推导 skid buffer 原理](https://www.bilibili.com/video/BV1vHS3zhENg/?share_source=copy_web&vd_source=b156b2b6549704b35ce147a97e562b59)
 
-## 接口
+### 接口连接
 
 | 信号 | 方向 | 说明 |
 |---|---|---|
@@ -15,26 +15,29 @@
 
 注意 `i_ready` 从下游来、`o_ready` 给上游，方向和 data/valid 相反。
 
-## 两个状态
+i_ready是随机数生成的。
 
-| `ready_reg` | 状态 | `o_ready` | `o_valid` | `o_data` |
-|---|---|---|---|---|
-| 1 | BYPASS | 1 | `i_valid` | `i_data` |
-| 0 | SKID | 0 | 1 | `data_reg` |
+### 仿真运行
 
-`o_valid = i_valid || ~ready_reg`。复位时 `ready_reg=1`；
-`ready_reg` 的 CE 条件是 `o_valid`（不要用 `i_valid`）。
-
-## 怎么跑
+需要的环境
 
 ```sh
-make -C sim/tb/skid_buffer
+# macos 或者 linux 环境
+# windows 可以用 wsl
+# 安装仿真工具
+Verilator 5.x（测试过 5.044）
+G++
+GTKWave / Surfer 查看波形
 ```
 
-需要 Verilator 5.x 和 g++。testbench 用 vaxivip 的 AXI4-Stream BFM：
-`axis_master.send()` 发数据，`axis_slave.recv()` 收数据，`set_tready()` 造反压。
-`skid_buffer_tb.v` 把 DUT 包成 AXI4-Stream 的 `s_* / m_*`：把 `tlast` 拼进 data
-（`{tdata, tlast}`，`WIDTH=9`），一起走旁路/暂存；其余 sideband 固定为常量。
+如何运行
 
-测试内容：复位状态、一个 64 字节 packet 在随机反压下的顺序比对。
-`make clean` 清理，输出带有 `ALL TESTS PASSED`。
+```sh
+# cd到仿真目录
+cd sim/tb/skid_buffer
+# 跑仿真
+make 
+# 清除仿真文件
+make clean
+```
+

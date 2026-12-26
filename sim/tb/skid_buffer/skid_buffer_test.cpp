@@ -46,8 +46,6 @@ int main(int argc, char **argv) {
 
     axis_master<8, 8, 1, 1> axis_mst(s_axis_ptr);
     axis_slave<8, 8, 1, 1> axis_slv(m_axis_ptr);
-    axis_mst.log.quiet = true;
-    axis_slv.log.quiet = true;
 
     top->trace(tfp, 100);
     tfp->open("waveform.vcd");
