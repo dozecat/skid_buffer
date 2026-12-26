@@ -1,8 +1,8 @@
 `timescale 1ns / 1ps
 
 // AXI4-Stream wrapper for the minimal skid_buffer DUT.
-// The DUT only carries tdata/tvalid/tready. A small tlast register follows the
-// same bypass/skid state so the end of a packet is still correct after a stall.
+// Pack tlast into bit 0 of the data payload so it follows the same bypass/skid
+// path as tdata: i_data={s_tdata,s_tlast}, o_data={m_tdata,m_tlast}.
 
 module skid_buffer_tb (
     input  wire       axis_clk,
@@ -33,28 +33,17 @@ module skid_buffer_tb (
 );
     skid_buffer
     #(
-        .WIDTH        ( 8 )
+        .WIDTH        ( 9 )
     ) u_dut (
         .clk          ( axis_clk ),
         .rst          ( axis_rst ),
-        .i_data       ( s_tdata ),
+        .i_data       ( {s_tdata, s_tlast} ),
         .i_valid      ( s_tvalid ),
         .o_ready      ( s_tready ),
-        .o_data       ( m_tdata ),
+        .o_data       ( {m_tdata, m_tlast} ),
         .o_valid      ( m_tvalid ),
         .i_ready      ( m_tready )
     );
-
-    // tlast follows the same data path: bypass when o_ready=1, stored when 0.
-    reg tlast_skid;
-    always @(posedge axis_clk) begin
-        if (axis_rst)
-            tlast_skid <= 1'b0;
-        else if (s_tready)
-            tlast_skid <= s_tlast;
-    end
-
-    assign m_tlast = s_tready ? s_tlast : tlast_skid;
 
     assign m_tkeep = 1'b1;
     assign m_tstrb = 1'b1;
