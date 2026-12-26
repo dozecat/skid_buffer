@@ -1,0 +1,5 @@
+.DS_Store
+sim/tb/*/obj_dir/
+sim/tb/*/waveform.vcd
+*.vcd
+*.vpd
