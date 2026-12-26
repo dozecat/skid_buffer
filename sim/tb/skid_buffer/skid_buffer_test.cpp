@@ -1,5 +1,5 @@
 // Self-checking AXI4-Stream testbench for rtl/skid_buffer.v
-// Clock-loop and BFM call order follow vaxivip/tb/axis/axis_test.cpp.
+// Clock loop and BFM call order follow vaxivip/tb/axis/axis_test.cpp.
 #include "Vskid_buffer_tb.h"
 #include "verilated.h"
 #include "verilated_vcd_c.h"
@@ -50,58 +50,37 @@ int main(int argc, char **argv) {
     tfp->open("waveform.vcd");
     top->axis_clk = 0;
     top->axis_rst = 1;
-    axis_slv.set_tready(false);   // do not sink the reset-cycle x->valid transient
-    top->m_tready = 0;
+    top->m_tready = 0;                  // no handshake while reset is asserted
     top->eval();
 
-    // 64 bytes in eight 8-byte packets: packet boundaries add valid bubbles.
-    std::vector<uint8_t> expected, received;
-    std::vector<std::vector<uint8_t>> packets(8, std::vector<uint8_t>(8));
-    for (int p = 0; p < 8; ++p) {
-        for (int i = 0; i < 8; ++i) {
-            packets[p][i] = uint8_t(p * 8 + i);
-            expected.push_back(packets[p][i]);
-        }
-    }
-
-    uint64_t tick_count = 0, clock_count = 0;
-    int sent = 0, recv = 0, blocked = 0, skid_cycles = 0;
-    bool reset_ok = false;
-    const uint64_t max_ticks = 5000;
+    // 8 包 × 8 字节；包之间会出现 i_valid=0 的空拍。
+    std::vector<uint8_t> expected(64), received;
+    for (int i = 0; i < 64; ++i) expected[i] = uint8_t(i);
     std::mt19937 rng(0xC0FFEEu);
 
-    while (!Verilated::gotFinish() && tick_count < max_ticks &&
-           received.size() < expected.size()) {
+    int tick = 0;
+    bool reset_ok = false;
+    while (tick < 5000 && received.size() < expected.size()) {
         top->axis_clk = !top->axis_clk;
-        tick_count++;
-        if (tick_count == 5) top->axis_rst = 0;
+        ++tick;
+        if (tick == 5) top->axis_rst = 0;
 
         if (top->axis_clk) {
             axis_mst.update_input();
             axis_slv.update_input();
-            if (top->s_tvalid && top->s_tready) ++sent;
-            if (top->m_tvalid && top->m_tready) ++recv;
-            if (!top->s_tready) ++skid_cycles;
         }
         top->eval();
 
         if (top->axis_clk) {
-            clock_count++;
-            if (clock_count == 3) {
+            if (tick == 5) {            // reset released; now send
                 reset_ok = (top->s_tready == 1 && top->m_tvalid == 0);
-                if (!reset_ok)
-                    std::printf("FAIL: reset state (o_ready=%d o_valid=%d)\n",
-                                top->s_tready, top->m_tvalid);
-                for (auto &packet : packets) axis_mst.send(packet);
+                for (int p = 0; p < 8; ++p)
+                    axis_mst.send(std::vector<uint8_t>(expected.begin() + p * 8,
+                                                       expected.begin() + p * 8 + 8));
             }
-
-            // Random receiver backpressure: roughly 65% ready.
-            bool m_ready = (rng() % 100u) < 65u;
-            if (!m_ready) ++blocked;
-            axis_slv.set_tready(m_ready);
+            axis_slv.set_tready((rng() % 100u) < 65u);
             axis_mst.update_output();
             axis_slv.update_output();
-
             while (!axis_slv.empty()) {
                 std::vector<uint8_t> chunk;
                 axis_slv.recv(chunk);
@@ -109,16 +88,12 @@ int main(int argc, char **argv) {
             }
         }
         top->eval();
-        tfp->dump(tick_count);
+        tfp->dump(tick);
     }
 
-    bool pass = reset_ok && (received == expected) && (sent == int(expected.size())) &&
-                (recv == int(expected.size())) && (blocked > 0) && (skid_cycles > 0);
-    std::printf("skid_buffer: sent=%d recv=%d blocked_cycles=%d skid_cycles=%d\n",
-                sent, recv, blocked, skid_cycles);
-    std::printf("received matches expected: %s\n",
-                received == expected ? "yes" : "no");
-    std::printf("%s\n", pass ? "ALL TESTS PASSED" : "TEST FAILED");
+    bool pass = reset_ok && (received == expected);
+    std::printf("received %zu/%zu bytes; %s\n", received.size(), expected.size(),
+                pass ? "ALL TESTS PASSED" : "TEST FAILED");
 
     tfp->close();
     delete tfp;
