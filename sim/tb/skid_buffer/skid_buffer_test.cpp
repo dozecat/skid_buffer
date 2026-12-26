@@ -7,6 +7,7 @@
 #include "axis_ptr.hpp"
 #include <cstdint>
 #include <cstdio>
+#include <random>
 #include <vector>
 
 using AXIS = axis_ptr<8, 8, 1, 1>;
@@ -67,6 +68,7 @@ int main(int argc, char **argv) {
     int sent = 0, recv = 0, blocked = 0, skid_cycles = 0;
     bool reset_ok = false;
     const uint64_t max_ticks = 5000;
+    std::mt19937 rng(0xC0FFEEu);
 
     while (!Verilated::gotFinish() && tick_count < max_ticks &&
            received.size() < expected.size()) {
@@ -93,8 +95,8 @@ int main(int argc, char **argv) {
                 for (auto &packet : packets) axis_mst.send(packet);
             }
 
-            // Same periodic-backpressure pattern as the vaxivip axis example.
-            bool m_ready = ((tick_count >> 1) & 1u) == 0;
+            // Random receiver backpressure: roughly 65% ready.
+            bool m_ready = (rng() % 100u) < 65u;
             if (!m_ready) ++blocked;
             axis_slv.set_tready(m_ready);
             axis_mst.update_output();

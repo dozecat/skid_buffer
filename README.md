@@ -2,6 +2,8 @@
 
 一个单级 skid buffer 的 Verilog-2005 示例：下游反压时，还能替上游多接住一拍。
 
+视频：[流水线优化之：一步步推导 skid buffer 原理](https://www.bilibili.com/video/BV1vHS3zhENg/?share_source=copy_web&vd_source=b156b2b6549704b35ce147a97e562b59)
+
 ## 接口
 
 | 信号 | 方向 | 说明 |
@@ -34,5 +36,5 @@ make -C sim/tb/skid_buffer
 `skid_buffer_tb.v` 把 DUT 包成 AXI4-Stream 的 `s_* / m_*`；只演示
 `tdata/tvalid/tready`，sideband 固定为常量。
 
-测试内容：复位状态、64 字节数据（8 个 8 字节 packet）在周期性反压下的顺序比对。
+测试内容：复位状态、64 字节数据（8 个 8 字节 packet）在随机反压下的顺序比对。
 `make clean` 清理，输出带有 `ALL TESTS PASSED`。
