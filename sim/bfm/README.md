@@ -1,7 +1,7 @@
 # BFM
 
-AXI4-Stream master / slave BFM from
-[vaxivip](https://github.com/dozecat/vaxivip) (commit `1fcd2cf`):
+AXI4-Stream master / slave BFM 来自
+[vaxivip](https://github.com/dozecat/vaxivip)（commit `1fcd2cf`）：
 
 ```text
 axis/axis.hpp
